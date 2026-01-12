@@ -1,0 +1,7 @@
+Benchmark                                       (size)  Mode  Cnt      Score      Error  Units
+ExternalBTreeBenchmark.benchmarkNaiveBTree        1000  avgt    3     63,147 ±   50,446  ms/op
+ExternalBTreeBenchmark.benchmarkNaiveBTree       10000  avgt    3    913,729 ±  137,517  ms/op
+ExternalBTreeBenchmark.benchmarkNaiveBTree      100000  avgt    3  10871,122 ± 1536,847  ms/op
+ExternalBTreeBenchmark.benchmarkOptimizedBTree    1000  avgt    3      0,252 ±    0,514  ms/op
+ExternalBTreeBenchmark.benchmarkOptimizedBTree   10000  avgt    3      1,984 ±    0,171  ms/op
+ExternalBTreeBenchmark.benchmarkOptimizedBTree  100000  avgt    3     29,249 ±    1,904  ms/op
