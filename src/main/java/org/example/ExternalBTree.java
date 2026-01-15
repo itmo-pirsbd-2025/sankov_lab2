@@ -43,8 +43,6 @@ public class ExternalBTree {
         }
     }
 
-    // ================= API =================
-
     public void insert(int key) throws IOException, ClassNotFoundException {
         Node root = loadNode(rootId);
         if (root.keys.size() == 2 * t - 1) {
@@ -62,8 +60,6 @@ public class ExternalBTree {
     public boolean search(int key) throws IOException, ClassNotFoundException {
         return search(loadNode(rootId), key);
     }
-
-    // ================= B-Tree logic =================
 
     private boolean search(Node x, int k) throws IOException, ClassNotFoundException {
         int i = 0;
@@ -120,8 +116,6 @@ public class ExternalBTree {
         saveNode(parent);
     }
 
-    // ================= Storage =================
-
     private long newId() {
         return nextNodeId++;
     }
@@ -166,8 +160,6 @@ public class ExternalBTree {
         cache.put(id, n);
         return n;
     }
-
-    // ================= Node =================
 
     private static class Node implements Serializable {
         long id;
