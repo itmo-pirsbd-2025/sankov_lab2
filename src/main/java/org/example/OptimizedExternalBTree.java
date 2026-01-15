@@ -14,7 +14,6 @@ public class OptimizedExternalBTree implements AutoCloseable {
 
     private long cacheBytesUsed = 0;
 
-    // LRU-кеш узлов по id
     private final LinkedHashMap<Long, Node> cache = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<Long, Node> e) {
@@ -31,7 +30,6 @@ public class OptimizedExternalBTree implements AutoCloseable {
         }
     };
 
-    // Отдельный верхний кеш (корень + 1 уровень) никогда не вытесняется
     private final Map<Long, Node> topCache = new HashMap<>();
 
     public OptimizedExternalBTree(int t, String path) throws IOException {
@@ -51,7 +49,6 @@ public class OptimizedExternalBTree implements AutoCloseable {
         }
     }
 
-    // ================= API =================
 
     public void insert(int key) throws IOException {
         Node root = loadNode(rootId);
@@ -60,7 +57,7 @@ public class OptimizedExternalBTree implements AutoCloseable {
             s.children[0] = root.id;
             splitChild(s, 0, root);
             rootId = s.id;
-            topCache.put(rootId, s); // держим корень в топ-кеше
+            topCache.put(rootId, s);
             insertNonFull(s, key);
         } else {
             insertNonFull(root, key);
@@ -70,8 +67,6 @@ public class OptimizedExternalBTree implements AutoCloseable {
     public boolean search(int key) throws IOException {
         return search(loadNode(rootId), key);
     }
-
-    // ================= B-Tree logic =================
 
     private boolean search(Node x, int k) throws IOException {
         int i = 0;
@@ -128,8 +123,6 @@ public class OptimizedExternalBTree implements AutoCloseable {
         p.keys[i] = y.keys[t - 1];
         p.n++;
     }
-
-    // ================= Storage =================
 
     private Node newNode(boolean leaf) {
         Node n = new Node(leaf);
@@ -193,8 +186,6 @@ public class OptimizedExternalBTree implements AutoCloseable {
             writeNode(n);
         file.close();
     }
-
-    // ================= Node =================
 
     private class Node {
         long id;

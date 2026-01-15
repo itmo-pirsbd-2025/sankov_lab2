@@ -30,7 +30,6 @@ public class ExternalBTreeBenchmark {
         for (int i = 0; i < size; i++) {
             data[i] = rnd.nextInt(Integer.MAX_VALUE);
         }
-        // Удаляем предыдущие файлы, если есть
         deleteDir(new File("naive_storage"));
         File optFile = new File("optimized.dat");
         if (optFile.exists()) optFile.delete();
