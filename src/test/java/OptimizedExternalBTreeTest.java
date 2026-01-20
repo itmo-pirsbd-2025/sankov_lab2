@@ -24,19 +24,19 @@ class OptimizedExternalBTreeTest {
     }
 
     @Test
-    void testInsertAndSearch() throws Exception {
+    void testInsertAndfind() throws Exception {
         int[] keys = {7, 14, 21, 3};
         for (int k : keys) tree.insert(k);
 
-        for (int k : keys) assertTrue(tree.search(k));
-        assertFalse(tree.search(99));
+        for (int k : keys) assertTrue(tree.find(k));
+        assertFalse(tree.find(99));
     }
 
     @Test
     void testDuplicateInsert() throws Exception {
         tree.insert(50);
         tree.insert(50); // дубликат
-        assertTrue(tree.search(50));
+        assertTrue(tree.find(50));
     }
 
     @Test
@@ -49,8 +49,8 @@ class OptimizedExternalBTreeTest {
             tree.insert(keys[i]);
         }
 
-        for (int k : keys) assertTrue(tree.search(k));
-        assertFalse(tree.search(2000));
+        for (int k : keys) assertTrue(tree.find(k));
+        assertFalse(tree.find(2000));
     }
 
     @Test
@@ -62,6 +62,6 @@ class OptimizedExternalBTreeTest {
             keys[i] = rnd.nextInt(10_000);
             tree.insert(keys[i]);
         }
-        for (int k : keys) assertTrue(tree.search(k));
+        for (int k : keys) assertTrue(tree.find(k));
     }
 }

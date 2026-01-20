@@ -4,199 +4,229 @@ import java.io.*;
 import java.util.*;
 
 public class OptimizedExternalBTree implements AutoCloseable {
-    private static final int PAGE_SIZE = 4096;       // страница для узла
-    private static final long MAX_CACHE_BYTES = 32L * 1024 * 1024; // 32 MB кеш
+
+    private static final int PAGE_SIZE = 4096;
+    private static final long MAX_CACHE_BYTES = 32L * 1024 * 1024;
 
     private final int t;
-    private final RandomAccessFile file;
-    private long rootId;
-    private long nextNodeId;
+    private final RandomAccessFile raf;
+    private long rootPtr;
+    private long nextFreeId;
 
-    private long cacheBytesUsed = 0;
+    private long cacheSize = 0;
 
-    private final LinkedHashMap<Long, Node> cache = new LinkedHashMap<>(16, 0.75f, true) {
+    private final LinkedHashMap<Long, Node> nodeCache = new LinkedHashMap<>(256, 0.75f, true) {
         @Override
-        protected boolean removeEldestEntry(Map.Entry<Long, Node> e) {
-            if (cacheBytesUsed > MAX_CACHE_BYTES) {
+        protected boolean removeEldestEntry(Map.Entry<Long, Node> eldest) {
+            if (cacheSize > MAX_CACHE_BYTES) {
                 try {
-                    writeNode(e.getValue());
-                } catch (IOException ex) {
-                    throw new RuntimeException(ex);
+                    flushNode(eldest.getValue());
+                    cacheSize -= PAGE_SIZE;
+                } catch (IOException e) {
+                    throw new RuntimeException("Не удалось вытеснить узел из кеша", e);
                 }
-                cacheBytesUsed -= PAGE_SIZE;
                 return true;
             }
             return false;
         }
     };
 
-    private final Map<Long, Node> topCache = new HashMap<>();
+    private final Map<Long, Node> hotCache = new HashMap<>();
 
-    public OptimizedExternalBTree(int t, String path) throws IOException {
-        this.t = t;
-        this.file = new RandomAccessFile(path, "rw");
+    public OptimizedExternalBTree(int degree, String filename) throws IOException {
+        t = degree;
+        raf = new RandomAccessFile(filename, "rw");
 
-        if (file.length() == 0) {
-            Node root = new Node(true);
+        if (raf.length() == 0) {
+            Node root = createFreshNode(true);
             root.id = 0;
-            writeNode(root);
-            rootId = 0;
-            nextNodeId = 1;
-            topCache.put(root.id, root);
+            flushNode(root);
+            rootPtr = 0;
+            nextFreeId = 1;
+            hotCache.put(0L, root);
         } else {
-            rootId = 0;
-            nextNodeId = file.length() / PAGE_SIZE;
+            rootPtr = 0;
+            nextFreeId = raf.length() / PAGE_SIZE;
         }
     }
-
 
     public void insert(int key) throws IOException {
-        Node root = loadNode(rootId);
-        if (root.n == 2 * t - 1) {
-            Node s = newNode(false);
-            s.children[0] = root.id;
-            splitChild(s, 0, root);
-            rootId = s.id;
-            topCache.put(rootId, s);
-            insertNonFull(s, key);
+        Node root = getNode(rootPtr);
+        if (isFull(root)) {
+            Node newRoot = createFreshNode(false);
+            newRoot.children[0] = rootPtr;
+            splitChild(newRoot, 0, root);
+            rootPtr = newRoot.id;
+            hotCache.put(rootPtr, newRoot);
+            insertInNode(newRoot, key);
         } else {
-            insertNonFull(root, key);
+            insertInNode(root, key);
         }
     }
 
-    public boolean search(int key) throws IOException {
-        return search(loadNode(rootId), key);
+    public boolean find(int key) throws IOException {
+        return find(getNode(rootPtr), key);
     }
 
-    private boolean search(Node x, int k) throws IOException {
-        int i = 0;
-        while (i < x.n && k > x.keys[i]) i++;
-        if (i < x.n && k == x.keys[i]) return true;
-        if (x.leaf) return false;
-        return search(loadNode(x.children[i]), k);
+    private boolean find(Node node, int key) throws IOException {
+        int pos = 0;
+        while (pos < node.size && key > node.keys[pos]) {
+            pos++;
+        }
+
+        if (pos < node.size && key == node.keys[pos]) {
+            return true;
+        }
+
+        if (node.isLeaf) {
+            return false;
+        }
+
+        return find(getNode(node.children[pos]), key);
     }
 
-    private void insertNonFull(Node x, int k) throws IOException {
-        int i = x.n - 1;
+    private void insertInNode(Node node, int key) throws IOException {
+        int insertPos = node.size - 1;
 
-        if (x.leaf) {
-            while (i >= 0 && k < x.keys[i]) {
-                x.keys[i + 1] = x.keys[i];
-                i--;
+        if (node.isLeaf) {
+            while (insertPos >= 0 && key < node.keys[insertPos]) {
+                node.keys[insertPos + 1] = node.keys[insertPos];
+                insertPos--;
             }
-            x.keys[i + 1] = k;
-            x.n++;
+            node.keys[insertPos + 1] = key;
+            node.size++;
         } else {
-            while (i >= 0 && k < x.keys[i]) i--;
-            i++;
-            Node c = loadNode(x.children[i]);
-            if (c.n == 2 * t - 1) {
-                splitChild(x, i, c);
-                if (k > x.keys[i]) i++;
-                c = loadNode(x.children[i]);
+            while (insertPos >= 0 && key < node.keys[insertPos]) {
+                insertPos--;
             }
-            insertNonFull(c, k);
+            insertPos++;
+
+            Node child = getNode(node.children[insertPos]);
+            if (isFull(child)) {
+                splitChild(node, insertPos, child);
+                // может сдвинуться позиция после сплита
+                if (key > node.keys[insertPos]) {
+                    insertPos++;
+                }
+                child = getNode(node.children[insertPos]);
+            }
+            insertInNode(child, key);
         }
     }
 
-    private void splitChild(Node p, int i, Node y) throws IOException {
-        Node z = newNode(y.leaf);
-        z.n = t - 1;
+    private void splitChild(Node parent, int childIdx, Node fullChild) throws IOException {
+        Node rightSibling = createFreshNode(fullChild.isLeaf);
+        rightSibling.size = t - 1;
 
-        for (int j = 0; j < t - 1; j++)
-            z.keys[j] = y.keys[j + t];
+        for (int j = 0; j < t - 1; j++) {
+            rightSibling.keys[j] = fullChild.keys[t + j];
+        }
 
-        if (!y.leaf)
-            for (int j = 0; j < t; j++)
-                z.children[j] = y.children[j + t];
+        if (!fullChild.isLeaf) {
+            for (int j = 0; j < t; j++) {
+                rightSibling.children[j] = fullChild.children[t + j];
+            }
+        }
 
-        y.n = t - 1;
+        fullChild.size = t - 1;
+        for (int j = parent.size; j > childIdx; j--) {
+            parent.children[j + 1] = parent.children[j];
+        }
+        parent.children[childIdx + 1] = rightSibling.id;
 
-        // сдвигаем детей p
-        for (int j = p.n; j >= i + 1; j--)
-            p.children[j + 1] = p.children[j];
-        p.children[i + 1] = z.id;
-
-        // сдвигаем ключи p
-        for (int j = p.n - 1; j >= i; j--)
-            p.keys[j + 1] = p.keys[j];
-        p.keys[i] = y.keys[t - 1];
-        p.n++;
+        for (int j = parent.size - 1; j >= childIdx; j--) {
+            parent.keys[j + 1] = parent.keys[j];
+        }
+        parent.keys[childIdx] = fullChild.keys[t - 1];
+        parent.size++;
     }
 
-    private Node newNode(boolean leaf) {
-        Node n = new Node(leaf);
-        n.id = nextNodeId++;
-        cache.put(n.id, n);
-        cacheBytesUsed += PAGE_SIZE;
-        return n;
+    private boolean isFull(Node node) {
+        return node.size == 2 * t - 1;
     }
 
-    private Node loadNode(long id) throws IOException {
-        // сначала проверяем топ-кеш
-        Node n = topCache.get(id);
-        if (n != null) return n;
-
-        n = cache.get(id);
-        if (n != null) return n;
-
-        n = new Node(false);
-        n.id = id;
-
-        file.seek(id * PAGE_SIZE);
-        n.leaf = file.readBoolean();
-        n.n = file.readInt();
-
-        for (int i = 0; i < n.n; i++)
-            n.keys[i] = file.readInt();
-
-        if (!n.leaf)
-            for (int i = 0; i <= n.n; i++)
-                n.children[i] = file.readLong();
-
-        cache.put(id, n);
-        cacheBytesUsed += PAGE_SIZE;
-        return n;
+    private Node createFreshNode(boolean leaf) {
+        Node fresh = new Node(leaf);
+        fresh.id = nextFreeId++;
+        nodeCache.put(fresh.id, fresh);
+        cacheSize += PAGE_SIZE;
+        return fresh;
     }
 
-    private void writeNode(Node n) throws IOException {
-        file.seek(n.id * PAGE_SIZE);
-        file.writeBoolean(n.leaf);
-        file.writeInt(n.n);
+    private Node getNode(long nodeId) throws IOException {
+        Node cached = hotCache.get(nodeId);
+        if (cached != null) {
+            return cached;
+        }
 
-        for (int i = 0; i < n.n; i++)
-            file.writeInt(n.keys[i]);
+        cached = nodeCache.get(nodeId);
+        if (cached != null) {
+            return cached;
+        }
 
-        if (!n.leaf)
-            for (int i = 0; i <= n.n; i++)
-                file.writeLong(n.children[i]);
+        Node loaded = new Node(false);
+        loaded.id = nodeId;
 
-        // дополняем страницу до PAGE_SIZE
-        long pos = file.getFilePointer();
-        long end = n.id * PAGE_SIZE + PAGE_SIZE;
-        if (pos < end) {
-            file.write(new byte[(int)(end - pos)]);
+        raf.seek(nodeId * PAGE_SIZE);
+        loaded.isLeaf = raf.readBoolean();
+        loaded.size = raf.readInt();
+
+        for (int i = 0; i < loaded.size; i++) {
+            loaded.keys[i] = raf.readInt();
+        }
+
+        if (!loaded.isLeaf) {
+            for (int i = 0; i <= loaded.size; i++) {
+                loaded.children[i] = raf.readLong();
+            }
+        }
+
+        nodeCache.put(nodeId, loaded);
+        cacheSize += PAGE_SIZE;
+        return loaded;
+    }
+
+    private void flushNode(Node node) throws IOException {
+        raf.seek(node.id * PAGE_SIZE);
+        raf.writeBoolean(node.isLeaf);
+        raf.writeInt(node.size);
+
+        for (int i = 0; i < node.size; i++) {
+            raf.writeInt(node.keys[i]);
+        }
+
+        if (!node.isLeaf) {
+            for (int i = 0; i <= node.size; i++) {
+                raf.writeLong(node.children[i]);
+            }
+        }
+
+        // заполнитель до конца страницы
+        long currentPos = raf.getFilePointer();
+        long pageEnd = node.id * PAGE_SIZE + PAGE_SIZE;
+        if (currentPos < pageEnd) {
+            raf.write(new byte[(int) (pageEnd - currentPos)]);
         }
     }
 
     @Override
     public void close() throws IOException {
-        // записываем все узлы из кеша
-        for (Node n : cache.values())
-            writeNode(n);
-        file.close();
+        for (Node node : nodeCache.values()) {
+            flushNode(node);
+        }
+        raf.close();
     }
 
     private class Node {
         long id;
-        boolean leaf;
-        int n = 0;
-        int[] keys = new int[2 * t - 1];
-        long[] children = new long[2 * t];
+        boolean isLeaf;
+        int size = 0;
+        final int[] keys = new int[2 * t - 1];
+        final long[] children = new long[2 * t];
 
-        Node(boolean leaf) {
-            this.leaf = leaf;
-            Arrays.fill(children, -1);
+        Node(boolean leafFlag) {
+            isLeaf = leafFlag;
+            Arrays.fill(children, -1L);
         }
     }
 }

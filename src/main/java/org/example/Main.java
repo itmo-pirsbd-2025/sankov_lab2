@@ -5,82 +5,72 @@ import java.util.Random;
 
 public class Main {
 
-    private static final int T = 32;
-    private static final int N = 100000;
-    private static final long SEED = 42L;
-
-    private static final String ALGO = "optimized"; // "naive" или "optimized"
+    static final int ORDER = 32;
+    static final int COUNT = 10000;
 
     public static void main(String[] args) throws Exception {
-        int[] data = generateData(N);
+        int[] nums = randData(COUNT);
 
-        System.out.println("Elements: " + N);
-        System.out.println("B-Tree degree t = " + T);
+        System.out.println("элементов: " + COUNT);
+        System.out.println("порядок BTree: " + ORDER);
         System.out.println();
-        Thread.sleep(10_000);
-        runNaive(data);
-        Thread.sleep(10_000);
-        runOptimized(data);
+        Thread.sleep(10000);
+
+        testNaive(nums);
+        Thread.sleep(10000);
+        testOpt(nums);
     }
 
-    private static void runNaive(int[] data) throws Exception {
-        File dir = new File("naive_storage");
-        deleteDir(dir);
+    static void testNaive(int[] data) throws Exception {
+        // удаляем ФАЙЛ, а не папку!
+        new File("naive.btree").delete();
 
-        ExternalBTree naive = new ExternalBTree(T, "naive_storage");
+        ExternalBTree tree1 = new ExternalBTree(ORDER, "naive.btree");
 
-        long t1 = System.currentTimeMillis();
-        for (int x : data) naive.insert(x);
-        long t2 = System.currentTimeMillis();
+        long start = System.currentTimeMillis();
+        for (int x : data) tree1.insert(x);
+        long insertTime = System.currentTimeMillis() - start;
 
-        long t3 = System.currentTimeMillis();
+        start = System.currentTimeMillis();
         for (int x : data) {
-            if (!naive.search(x)) throw new IllegalStateException("Naive BTree lost key " + x);
+            if (!tree1.find(x))
+                throw new RuntimeException("naive потерял " + x);
         }
-        long t4 = System.currentTimeMillis();
+        long searchTime = System.currentTimeMillis() - start;
 
-        System.out.println("Naive BTree:");
-        System.out.println("  Insert time: " + (t2 - t1) + " ms");
-        System.out.println("  Search time: " + (t4 - t3) + " ms");
+        System.out.printf("Naive BTree:%n");
+        System.out.printf("  вставка: %d ms%n", insertTime);
+        System.out.printf("  поиск:  %d ms%n", searchTime);
+        tree1.file.close();
     }
 
-    private static void runOptimized(int[] data) throws Exception {
-        File optimizedFile = new File("optimized.dat");
-        if (optimizedFile.exists()) optimizedFile.delete();
+    static void testOpt(int[] data) throws Exception {
+        new File("opt.btree").delete();
 
-        OptimizedExternalBTree optimized = new OptimizedExternalBTree(T, "optimized.dat");
+        OptimizedExternalBTree tree2 = new OptimizedExternalBTree(ORDER, "opt.btree");
 
-        long t1 = System.currentTimeMillis();
-        for (int x : data) optimized.insert(x);
-        long t2 = System.currentTimeMillis();
+        long start = System.currentTimeMillis();
+        for (int x : data) tree2.insert(x);
+        long insertTime = System.currentTimeMillis() - start;
 
-        long t3 = System.currentTimeMillis();
+        start = System.currentTimeMillis();
         for (int x : data) {
-            if (!optimized.search(x)) throw new IllegalStateException("Optimized BTree lost key " + x);
+            if (!tree2.find(x))
+                throw new RuntimeException("opt потерял " + x);
         }
-        long t4 = System.currentTimeMillis();
+        long searchTime = System.currentTimeMillis() - start;
 
-        System.out.println("Optimized BTree:");
-        System.out.println("  Insert time: " + (t2 - t1) + " ms");
-        System.out.println("  Search time: " + (t4 - t3) + " ms");
+        System.out.printf("Opt BTree:%n");
+        System.out.printf("  вставка: %d ms%n", insertTime);
+        System.out.printf("  поиск:  %d ms%n", searchTime);
+        tree2.close();
     }
 
-    private static int[] generateData(int n) {
-        Random rnd = new Random(SEED);
-        int[] a = new int[n];
-        for (int i = 0; i < n; i++) a[i] = rnd.nextInt(Integer.MAX_VALUE);
-        return a;
-    }
-
-    private static void deleteDir(File dir) {
-        if (!dir.exists()) return;
-        File[] files = dir.listFiles();
-        if (files != null) {
-            for (File f : files) {
-                if (f.isDirectory()) deleteDir(f);
-                else f.delete();
-            }
-        }
-        dir.delete();
+    static int[] randData(int n) {
+        Random r = new Random(42);
+        int[] arr = new int[n];
+        for (int i = 0; i < n; i++)
+            arr[i] = r.nextInt(1_000_000);
+        return arr;
     }
 }

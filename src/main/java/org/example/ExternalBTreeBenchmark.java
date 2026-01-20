@@ -1,89 +1,74 @@
 package org.example;
 
-
 import org.openjdk.jmh.annotations.*;
 import org.openjdk.jmh.runner.Runner;
-import org.openjdk.jmh.runner.options.Options;
 import org.openjdk.jmh.runner.options.OptionsBuilder;
-
 import java.io.File;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MILLISECONDS)
-@Warmup(iterations = 2, time = 1)
-@Measurement(iterations = 3, time = 1)
+@Warmup(iterations = 2)
+@Measurement(iterations = 3)
 @State(Scope.Thread)
 @Fork(1)
 public class ExternalBTreeBenchmark {
 
     @Param({"1000", "10000", "100000"})
-    private int size;
+    int n;
 
-    private int[] data;
+    int[] data;
 
     @Setup(Level.Invocation)
-    public void setUp() {
-        Random rnd = new Random(42);
-        data = new int[size];
-        for (int i = 0; i < size; i++) {
-            data[i] = rnd.nextInt(Integer.MAX_VALUE);
-        }
-        deleteDir(new File("naive_storage"));
-        File optFile = new File("optimized.dat");
-        if (optFile.exists()) optFile.delete();
+    public void setup() {
+        Random r = new Random(42);
+        data = new int[n];
+        for (int i = 0; i < n; i++)
+            data[i] = r.nextInt(1000000000);
+
+        rm(new File("naive"));
+        new File("opt.btree").delete();
     }
 
-    // ------------------- Benchmarks -------------------
-
     @Benchmark
-    public void benchmarkNaiveBTree() throws Exception {
-        ExternalBTree naive = new ExternalBTree(32, "naive_storage");
+    public void naive() throws Exception {
+        ExternalBTree bt = new ExternalBTree(32, "naive");
 
+        for (int x : data) bt.insert(x);
         for (int x : data) {
-            naive.insert(x);
-        }
-        for (int x : data) {
-            if (!naive.search(x)) throw new IllegalStateException("Lost key " + x);
+            if (!bt.find(x))
+                throw new RuntimeException("naive сломался");
         }
     }
 
     @Benchmark
-    public void benchmarkOptimizedBTree() throws Exception {
-        OptimizedExternalBTree optimized = new OptimizedExternalBTree(32, "optimized.dat");
+    public void opt() throws Exception {
+        OptimizedExternalBTree bt = new OptimizedExternalBTree(32, "opt.btree");
 
+        for (int x : data) bt.insert(x);
         for (int x : data) {
-            optimized.insert(x);
+            if (!bt.find(x))
+                throw new RuntimeException("opt потерял ключ");
         }
-        for (int x : data) {
-            if (!optimized.search(x)) throw new IllegalStateException("Lost key " + x);
-        }
+        bt.close();
     }
 
-    // ------------------- Helper -------------------
-
-    private void deleteDir(File dir) {
-        if (!dir.exists()) return;
-        File[] files = dir.listFiles();
-        if (files != null) {
-            for (File f : files) {
-                if (f.isDirectory()) deleteDir(f);
-                else f.delete();
-            }
+    static void rm(File d) {
+        if (!d.exists()) return;
+        for (File f : d.listFiles()) {
+            if (f.isDirectory()) rm(f);
+            f.delete();
         }
-        dir.delete();
+        d.delete();
     }
-
-    // ------------------- Main -------------------
 
     public static void main(String[] args) throws Exception {
-        Options opt = new OptionsBuilder()
+        new Runner(new OptionsBuilder()
                 .include(ExternalBTreeBenchmark.class.getSimpleName())
                 .forks(1)
                 .warmupIterations(2)
                 .measurementIterations(3)
-                .build();
-        new Runner(opt).run();
+                .build()).run();
     }
 }

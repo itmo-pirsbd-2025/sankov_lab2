@@ -23,19 +23,19 @@ class NaiveExternalBTreeTest {
     }
 
     @Test
-    void testInsertAndSearch() throws Exception {
+    void testInsertAndfind() throws Exception {
         int[] keys = {10, 20, 5, 15};
         for (int k : keys) tree.insert(k);
 
-        for (int k : keys) assertTrue(tree.search(k));
-        assertFalse(tree.search(99));
+        for (int k : keys) assertTrue(tree.find(k));
+        assertFalse(tree.find(99));
     }
 
     @Test
     void testDuplicateInsert() throws Exception {
         tree.insert(42);
         tree.insert(42); // вставка дубликата
-        assertTrue(tree.search(42));
+        assertTrue(tree.find(42));
     }
 
     @Test
@@ -48,8 +48,8 @@ class NaiveExternalBTreeTest {
             tree.insert(keys[i]);
         }
 
-        for (int k : keys) assertTrue(tree.search(k));
-        assertFalse(tree.search(1001));
+        for (int k : keys) assertTrue(tree.find(k));
+        assertFalse(tree.find(1001));
     }
 
     private void deleteDir(File dir) {

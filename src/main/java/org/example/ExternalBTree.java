@@ -4,164 +4,125 @@ import java.io.*;
 import java.util.*;
 
 public class ExternalBTree {
-    private static final int SLOT_SIZE = 4096;
-    private static final int CACHE_SIZE = 32 * 1024 * 1024;
 
-    private final int t;
-    private final RandomAccessFile file;
-    private long nextNodeId = 1;
-    private long rootId;
+    static final int NODE_SIZE = 4096;
+    int t;
+    RandomAccessFile file;
+    long rootId = 1;
+    long nextId = 1;
 
-    // LRU cache
-    private final LinkedHashMap<Long, Node> cache =
-            new LinkedHashMap<>(16, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<Long, Node> e) {
-                    if (size() > CACHE_SIZE) {
-                        try {
-                            saveNode(e.getValue());
-                        } catch (IOException ex) {
-                            throw new RuntimeException(ex);
-                        }
-                        return true;
-                    }
-                    return false;
-                }
-            };
+    LinkedHashMap<Long, Node> cache = new LinkedHashMap<>(128, 0.75f, true);
 
     public ExternalBTree(int t, String path) throws IOException {
         this.t = t;
-        this.file = new RandomAccessFile(path, "rw");
+        file = new RandomAccessFile(path, "rw");
 
         if (file.length() == 0) {
-            Node root = new Node(newId(), true);
+            Node root = new Node(nextId++, true);
             saveNode(root);
             rootId = root.id;
-        } else {
-            rootId = 1;
-            nextNodeId = file.length() / SLOT_SIZE + 1;
         }
     }
 
-    public void insert(int key) throws IOException, ClassNotFoundException {
+    public void insert(int key) throws Exception {
         Node root = loadNode(rootId);
-        if (root.keys.size() == 2 * t - 1) {
-            Node s = new Node(newId(), false);
-            s.children.add(root.id);
-            splitChild(s, 0, root);
-            rootId = s.id;
-            saveNode(s);
-            insertNonFull(s, key);
+        if (root.keys.size() == 2*t - 1) {
+            Node newRoot = new Node(nextId++, false);
+            newRoot.children.add(rootId);
+            splitChild(newRoot, 0, root);
+            rootId = newRoot.id;
+            saveNode(newRoot);
+            insertNonFull(newRoot, key);
         } else {
             insertNonFull(root, key);
         }
     }
 
-    public boolean search(int key) throws IOException, ClassNotFoundException {
+    public boolean find(int key) throws Exception {
         return search(loadNode(rootId), key);
     }
 
-    private boolean search(Node x, int k) throws IOException, ClassNotFoundException {
+    private boolean search(Node node, int key) throws Exception {
         int i = 0;
-        while (i < x.keys.size() && k > x.keys.get(i)) i++;
-
-        if (i < x.keys.size() && k == x.keys.get(i)) return true;
-        if (x.leaf) return false;
-
-        return search(loadNode(x.children.get(i)), k);
+        while (i < node.keys.size() && key > node.keys.get(i)) i++;
+        if (i < node.keys.size() && key == node.keys.get(i)) return true;
+        if (node.leaf) return false;
+        return search(loadNode(node.children.get(i)), key);
     }
 
-    private void insertNonFull(Node x, int k) throws IOException, ClassNotFoundException {
-        int i = x.keys.size() - 1;
+    private void insertNonFull(Node node, int key) throws Exception {
+        int i = node.keys.size() - 1;
 
-        if (x.leaf) {
-            x.keys.add(0);
-            while (i >= 0 && k < x.keys.get(i)) {
-                x.keys.set(i + 1, x.keys.get(i));
+        if (node.leaf) {
+            node.keys.add(0);
+            while (i >= 0 && key < node.keys.get(i)) {
+                node.keys.set(i+1, node.keys.get(i));
                 i--;
             }
-            x.keys.set(i + 1, k);
-            saveNode(x);
+            node.keys.set(i+1, key);
+            saveNode(node);
         } else {
-            while (i >= 0 && k < x.keys.get(i)) i--;
+            while (i >= 0 && key < node.keys.get(i)) i--;
             i++;
-
-            Node child = loadNode(x.children.get(i));
-            if (child.keys.size() == 2 * t - 1) {
-                splitChild(x, i, child);
-                if (k > x.keys.get(i)) i++;
+            Node child = loadNode(node.children.get(i));
+            if (child.keys.size() == 2*t - 1) {
+                splitChild(node, i, child);
+                if (key > node.keys.get(i)) i++;
             }
-
-            saveNode(x);
-            insertNonFull(loadNode(x.children.get(i)), k);
+            insertNonFull(loadNode(node.children.get(i)), key);
         }
     }
 
-    private void splitChild(Node parent, int i, Node y) throws IOException {
-        Node z = new Node(newId(), y.leaf);
+    private void splitChild(Node parent, int i, Node fullChild) throws IOException {
+        Node newChild = new Node(nextId++, fullChild.leaf);
 
-        for (int j = 0; j < t - 1; j++)
-            z.keys.add(y.keys.remove(t));
+        for (int j = 0; j < t-1; j++)
+            newChild.keys.add(fullChild.keys.remove(t));
 
-        if (!y.leaf) {
+        if (!fullChild.leaf) {
             for (int j = 0; j < t; j++)
-                z.children.add(y.children.remove(t));
+                newChild.children.add(fullChild.children.remove(t));
         }
 
-        parent.children.add(i + 1, z.id);
-        parent.keys.add(i, y.keys.remove(t - 1));
+        parent.children.add(i+1, newChild.id);
+        parent.keys.add(i, fullChild.keys.remove(t-1));
 
-        saveNode(y);
-        saveNode(z);
+        saveNode(fullChild);
+        saveNode(newChild);
         saveNode(parent);
     }
 
-    private long newId() {
-        return nextNodeId++;
-    }
+    private Node loadNode(long id) throws Exception {
+        Node cached = cache.get(id);
+        if (cached != null) return cached;
 
-    private long offset(long id) {
-        return (id - 1) * SLOT_SIZE;
+        file.seek((id-1) * NODE_SIZE);
+        int len = file.readInt();
+        byte[] data = new byte[len];
+        file.readFully(data);
+
+        ByteArrayInputStream bais = new ByteArrayInputStream(data);
+        ObjectInputStream ois = new ObjectInputStream(bais);
+        Node node = (Node) ois.readObject();
+        ois.close();
+
+        cache.put(id, node);
+        return node;
     }
 
     private void saveNode(Node node) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        try (ObjectOutputStream oos = new ObjectOutputStream(baos)) {
-            oos.writeObject(node);
-        }
+        ObjectOutputStream oos = new ObjectOutputStream(baos);
+        oos.writeObject(node);
+        oos.close();
 
         byte[] data = baos.toByteArray();
-        if (data.length > SLOT_SIZE)
-            throw new IOException("Node too large for slot: " + data.length);
-
-        file.seek(offset(node.id));
+        file.seek((node.id-1) * NODE_SIZE);
         file.writeInt(data.length);
         file.write(data);
-
-        if (data.length < SLOT_SIZE - 4) {
-            file.write(new byte[SLOT_SIZE - 4 - data.length]);
-        }
     }
 
-    private Node loadNode(long id) throws IOException, ClassNotFoundException {
-        Node n = cache.get(id);
-        if (n != null) return n;
-
-        file.seek(offset(id));
-        int size = file.readInt();
-        byte[] data = new byte[size];
-        file.readFully(data);
-
-        try (ObjectInputStream ois =
-                     new ObjectInputStream(new ByteArrayInputStream(data))) {
-            n = (Node) ois.readObject();
-        }
-
-        cache.put(id, n);
-        return n;
-    }
-
-    private static class Node implements Serializable {
+    static class Node implements java.io.Serializable {
         long id;
         boolean leaf;
         List<Integer> keys = new ArrayList<>();
